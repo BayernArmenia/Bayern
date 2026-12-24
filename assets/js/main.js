@@ -26,6 +26,12 @@
    */
   var FORM_URL = 'https://script.google.com/macros/s/AKfycbz4JzBKgZBL2XwA6t-4RotfPZB-VbdGS8y2OVB0_0OtRvjtCxSVZ2YAOg28W4vRjo1z/exec';
 
+  /* ---------------- Защита от ботов ----------------
+   * Ключ сайта Cloudflare Turnstile (публичный, его видно в коде страницы — так и задумано).
+   * Где взять — в FORM.md. Пока строка пустая, проверка не показывается и форма работает как раньше.
+   */
+  var TURNSTILE_SITEKEY = '0x4AAAAAAHAT01cnA_mEB-QJ';
+
   function loadPhoto(el, src) {
     if (!el) return;
     el._photoSrc = src;
@@ -367,6 +373,69 @@
     var submitBtn = $('button[type="submit"]', form);
     var EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
+    /* ---- Секундомер: робот заполняет форму мгновенно, человек — нет ---- */
+    var openedAt = Date.now();
+    var touchedAt = 0;
+
+    /* ---- Turnstile ----
+     * Скрипт Cloudflare подгружается не сразу, а когда человек коснулся формы:
+     * тем, кто просто пролистал страницу, он не стоит ни байта.
+     */
+    var tsBox = $('#turnstileBox');
+    var tsId = null;
+    var tsToken = '';
+    var tsWaiters = [];
+    var tsStarted = false;
+
+    function tsHandOut(token) {
+      tsToken = token || '';
+      var waiting = tsWaiters;
+      tsWaiters = [];
+      waiting.forEach(function (fn) { fn(tsToken); });
+    }
+
+    function tsLoad() {
+      if (tsStarted || !TURNSTILE_SITEKEY || !tsBox) return;
+      tsStarted = true;
+      window.onTurnstileReady = function () {
+        if (!window.turnstile) return;
+        tsBox.hidden = false;
+        tsId = window.turnstile.render(tsBox, {
+          sitekey: TURNSTILE_SITEKEY,
+          action: 'contact',
+          callback: tsHandOut,
+          'expired-callback': function () { tsToken = ''; },
+          'error-callback': function () { tsHandOut(''); }
+        });
+      };
+      var script = document.createElement('script');
+      script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=onTurnstileReady';
+      script.async = true;
+      script.defer = true;
+      document.head.appendChild(script);
+    }
+
+    // Токен одноразовый: после каждой отправки виджет нужно сбросить.
+    function tsReset() {
+      tsToken = '';
+      if (tsId !== null && window.turnstile) window.turnstile.reset(tsId);
+    }
+
+    function tsWithToken(use) {
+      if (!TURNSTILE_SITEKEY) { use(''); return; }
+      if (tsToken) { use(tsToken); return; }
+      var answered = false;
+      tsWaiters.push(function (token) { if (!answered) { answered = true; use(token); } });
+      // Если Cloudflare не ответил за 8 секунд — отправляем без токена,
+      // а скрипт на сервере сам решит, принимать заявку или нет.
+      setTimeout(function () { if (!answered) { answered = true; use(''); } }, 8000);
+    }
+
+    form.addEventListener('focusin', function () {
+      if (!touchedAt) touchedAt = Date.now();
+      tsLoad();
+    });
+
     function fieldError(input) {
       if (input.type === 'checkbox') return input.required && !input.checked ? 'contact.required' : '';
       var value = input.value.trim();
@@ -421,6 +490,7 @@
       if (payload.website) return; // ловушка для спам-ботов: поле скрыто от людей
       payload.lang = lang;
       payload.page = location.href;
+      payload.t = Date.now() - (touchedAt || openedAt);
 
       submitBtn.disabled = true;
       submitBtn.classList.add('is-busy');
@@ -433,6 +503,7 @@
         submitBtn.disabled = false;
         submitBtn.classList.remove('is-busy');
         form.reset();
+        tsReset();
         $$('.field.is-invalid', form).forEach(function (f) { f.classList.remove('is-invalid'); });
         // Спиннер сменяется зелёной галочкой, через 2 секунды слой уходит —
         // под ним уже пустая форма, готовая к следующей заявке.
@@ -442,6 +513,7 @@
       function failed() {
         submitBtn.disabled = false;
         submitBtn.classList.remove('is-busy');
+        tsReset();
         overlay.hidden = true;
         overlay.classList.remove('is-done');
         showFormError('contact.failed');
@@ -449,11 +521,15 @@
 
       if (!FORM_URL) { console.info('[form] FORM_URL пуст — заявка никуда не отправлена', payload); setTimeout(done, 700); return; }
 
-      // text/plain — чтобы браузер не слал preflight-запрос, который Apps Script не понимает
-      fetch(FORM_URL, { method: 'POST', body: JSON.stringify(payload), headers: { 'Content-Type': 'text/plain;charset=utf-8' } })
-        .then(function (res) { return res.json(); })
-        .then(function (res) { if (res && res.ok) done(); else throw new Error(res && res.error || 'error'); })
-        .catch(function (err) { console.error('[form] не отправлено:', err); failed(); });
+      tsWithToken(function (token) {
+        payload['cf-turnstile-response'] = token;
+
+        // text/plain — чтобы браузер не слал preflight-запрос, который Apps Script не понимает
+        fetch(FORM_URL, { method: 'POST', body: JSON.stringify(payload), headers: { 'Content-Type': 'text/plain;charset=utf-8' } })
+          .then(function (res) { return res.json(); })
+          .then(function (res) { if (res && res.ok) done(); else throw new Error(res && res.error || 'error'); })
+          .catch(function (err) { console.error('[form] не отправлено:', err); failed(); });
+      });
     });
 
   }

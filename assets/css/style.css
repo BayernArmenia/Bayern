@@ -1098,6 +1098,10 @@ html:not(.js) .hero-gp [data-gp-fallback] { display: block; }
 
 /* ловушка для спам-ботов: поле не видно и недоступно людям */
 .field--hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+
+/* Проверка «ты человек»: виджет Cloudflare Turnstile. Пока ключ не задан, блок скрыт. */
+.form__turnstile { min-height: 65px; }
+.form__turnstile iframe { max-width: 100%; }
 /* сообщение «не отправилось» под кнопкой */
 .form__note { margin-top: 16px; color: #A3372B; font-size: 12px; line-height: 1.5; }
 .btn.is-busy { pointer-events: none; }

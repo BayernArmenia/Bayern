@@ -598,6 +598,10 @@
                   <input type="text" name="website" tabindex="-1" autocomplete="off">
                 </label>
 
+                <!-- Проверка «ты человек» (Cloudflare Turnstile). Появляется, только если
+                     в main.js задан TURNSTILE_SITEKEY — см. FORM.md. -->
+                <div class="field field--full form__turnstile" id="turnstileBox" hidden></div>
+
                 <label class="check field field--full">
                   <input type="checkbox" name="consent" required>
                   <span data-i18n="contact.consent"></span>
